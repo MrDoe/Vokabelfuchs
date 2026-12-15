@@ -1,0 +1,12 @@
+node_modules
+dist
+dev-dist
+coverage
+.vite
+*.local
+.DS_Store
+.env
+.env.*
+!.env.example
+.data/
+__pycache__/

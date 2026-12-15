@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Vokabelfuchs">
+  <rect width="64" height="64" rx="16" fill="#2563eb"/>
+  <path d="M13 22 L21 10 L29 20 Z" fill="#f59e0b"/>
+  <path d="M51 22 L43 10 L35 20 Z" fill="#f59e0b"/>
+  <path d="M15 24 L32 15 L49 24 L45 44 L32 54 L19 44 Z" fill="#f97316"/>
+  <path d="M19 34 Q32 45 45 34 L42 46 L32 53 L22 46 Z" fill="#fff7ed"/>
+  <circle cx="24" cy="29" r="2.2" fill="#0f172a"/>
+  <circle cx="40" cy="29" r="2.2" fill="#0f172a"/>
+  <circle cx="32" cy="44" r="2.4" fill="#0f172a"/>
+</svg>
