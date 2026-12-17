@@ -47,7 +47,7 @@ describe('scanVocabPage', () => {
     harness.provider = {
       id: 'p1',
       name: 'OpenCode Go',
-      baseURL: 'https://raspberrypi.local:8443/beam/v1',
+      baseURL: 'https://raspberrypi.local:8443/opencode/v1',
       apiKey: 'key',
       model: 'hy4-flash-free',
       temperature: 0,

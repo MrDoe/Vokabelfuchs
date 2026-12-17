@@ -1,4 +1,4 @@
-import type { Stroke, VocabCard } from '../../lib/types'
+import type { AnswerInputMode, AnswerValue, VocabCard } from '../../lib/types'
 
 /** A practice unit is either one named set or one unassigned vocabulary card. */
 export interface VocabUnit {
@@ -33,11 +33,26 @@ export function groupVocabIntoUnits(cards: VocabCard[]): VocabUnit[] {
   return units
 }
 
-export function filledInkCount(unit: VocabUnit, ink: Record<string, Stroke[]>): number {
-  return unit.cards.filter((card) => (ink[card.id]?.length ?? 0) > 0).length
+export function hasAnswer(answer: AnswerValue | undefined, mode: AnswerInputMode): boolean {
+  if (!answer) return false
+  return mode === 'text'
+    ? (answer.text?.trim().length ?? 0) > 0
+    : (answer.strokes?.length ?? 0) > 0
 }
 
-/** "Lösung zeigen" stays locked until every card of the unit has handwriting. */
-export function isUnitComplete(unit: VocabUnit, ink: Record<string, Stroke[]>): boolean {
-  return unit.cards.length > 0 && filledInkCount(unit, ink) === unit.cards.length
+export function filledAnswerCount(
+  unit: VocabUnit,
+  answers: Record<string, AnswerValue>,
+  mode: AnswerInputMode,
+): number {
+  return unit.cards.filter((card) => hasAnswer(answers[card.id], mode)).length
+}
+
+/** Solutions stay hidden until every card has an answer in the active input mode. */
+export function isUnitComplete(
+  unit: VocabUnit,
+  answers: Record<string, AnswerValue>,
+  mode: AnswerInputMode,
+): boolean {
+  return unit.cards.length > 0 && filledAnswerCount(unit, answers, mode) === unit.cards.length
 }

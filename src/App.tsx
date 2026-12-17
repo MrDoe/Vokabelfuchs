@@ -1,12 +1,27 @@
 import { Compass } from '@phosphor-icons/react'
-import { useLayoutEffect } from 'react'
+import { lazy, Suspense, useLayoutEffect } from 'react'
 import { AppShell } from './components/AppShell'
-import { EmptyState } from './components/ui'
+import { EmptyState, InlineNote } from './components/ui'
 import { useSettings } from './features/settings/store'
 import { useRoute } from './lib/router'
-import { SettingsScreen } from './screens/SettingsScreen'
-import { VocabScreen } from './screens/VocabScreen'
-import { TeacherScreen } from './screens/teacher/TeacherScreen'
+
+const VocabScreen = lazy(() =>
+  import('./screens/VocabScreen').then((module) => ({ default: module.VocabScreen })),
+)
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((module) => ({ default: module.SettingsScreen })),
+)
+const TeacherScreen = lazy(() =>
+  import('./screens/teacher/TeacherScreen').then((module) => ({ default: module.TeacherScreen })),
+)
+
+function RouteLoading() {
+  return (
+    <div className="clay-soft px-6 py-12 text-center text-sm text-muted" role="status">
+      Wird geladen …
+    </div>
+  )
+}
 
 function NotFound() {
   return (
@@ -23,7 +38,7 @@ function NotFound() {
   )
 }
 
-export function App() {
+export function App({ startupWarning }: { startupWarning?: string } = {}) {
   const route = useRoute()
   const settings = useSettings()
 
@@ -39,10 +54,17 @@ export function App() {
 
   return (
     <AppShell route={route}>
-      {route.name === 'vocab' && <VocabScreen />}
-      {route.name === 'settings' && <SettingsScreen />}
-      {route.name === 'teacher' && <TeacherScreen tab={route.tab} />}
-      {route.name === 'notFound' && <NotFound />}
+      {startupWarning && (
+        <div className="mb-4">
+          <InlineNote tone="warning">{startupWarning}</InlineNote>
+        </div>
+      )}
+      <Suspense fallback={<RouteLoading />}>
+        {route.name === 'vocab' && <VocabScreen />}
+        {route.name === 'settings' && <SettingsScreen />}
+        {route.name === 'teacher' && <TeacherScreen tab={route.tab} />}
+        {route.name === 'notFound' && <NotFound />}
+      </Suspense>
     </AppShell>
   )
 }

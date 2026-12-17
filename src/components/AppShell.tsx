@@ -1,7 +1,7 @@
 import { Cards, GearSix, GraduationCap } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import { routeToPath, type Route } from '../lib/router'
-import { cx } from './ui'
+import { cx } from '../lib/cx'
 
 const NAV = [
   { path: '/', label: 'Vokabeln', icon: Cards, match: 'vocab' },

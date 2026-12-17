@@ -1,9 +1,6 @@
 import { CheckCircle, Info, WarningCircle, X, XCircle } from '@phosphor-icons/react'
 import { useEffect, useId, type ReactNode } from 'react'
-
-export function cx(...values: Array<string | false | null | undefined>): string {
-  return values.filter(Boolean).join(' ')
-}
+import { cx } from '../lib/cx'
 
 export function Segmented<T extends string>({
   options,

@@ -4,8 +4,8 @@ import { decisionVerdict, systemOneDecision } from './decision'
 
 const profile: ProviderProfile = {
   id: 'p1',
-  name: 'Beam',
-  baseURL: 'https://raspberrypi.local:8443/beam/v1',
+  name: 'OpenCode',
+  baseURL: 'https://raspberrypi.local:8443/opencode/v1',
   apiKey: 'sk-vokabelfuchs-local',
   model: 'hy4-flash-free',
   temperature: 0,
@@ -37,7 +37,7 @@ describe('systemOneDecision', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('https://raspberrypi.local:8443/beam/v1/systemone')
+    expect(url).toBe('https://raspberrypi.local:8443/opencode/v1/systemone')
     expect(init.headers).toMatchObject({ Authorization: 'Bearer sk-vokabelfuchs-local' })
     expect(JSON.parse(String(init.body))).toMatchObject({ model: 'jev-1.13-free' })
     expect(reply.answers.matches.noul).toBe(0.9)

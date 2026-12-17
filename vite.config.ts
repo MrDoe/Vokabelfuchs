@@ -1,9 +1,13 @@
 import { defineConfig } from 'vitest/config'
+import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  const opencodePort = env.OPENCODE_PORT || process.env.OPENCODE_PORT || '8081'
+  return {
   plugins: [
     react(),
     tailwindcss(),
@@ -14,7 +18,7 @@ export default defineConfig({
         name: 'Vokabelfuchs – Vokabeltrainer',
         short_name: 'Vokabelfuchs',
         description:
-          'Buchseiten fotografieren, Vokabeln übernehmen und die englische Übersetzung mit dem Apple Pencil schreiben.',
+          'Buchseiten fotografieren, Vokabeln übernehmen und die englische Übersetzung mit Tastatur, Stift oder Finger schreiben.',
         lang: 'de',
         dir: 'ltr',
         theme_color: '#2563eb',
@@ -37,11 +41,11 @@ export default defineConfig({
   ],
   server: {
     proxy: {
-      // Optional: same-origin path for the Beam preset, like a reverse proxy in production.
-      '/beam': {
-        target: 'http://127.0.0.1:8081',
+      // Optional: same-origin path for the OpenCode preset, like a reverse proxy in production.
+      '/opencode': {
+        target: `http://127.0.0.1:${opencodePort}`,
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/beam/, ''),
+        rewrite: (path) => path.replace(/^\/opencode/, ''),
       },
     },
   },
@@ -51,4 +55,5 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
     css: false,
   },
+  }
 })

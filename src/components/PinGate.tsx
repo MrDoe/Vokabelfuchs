@@ -1,14 +1,8 @@
 import { ArrowLeft, GraduationCap, LockKey } from '@phosphor-icons/react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useSettings } from '../features/settings/store'
+import { unlockTeacher } from '../features/settings/session'
 import { InlineNote } from './ui'
-
-/** Session flag shared by the teacher area and the settings screen. */
-export const TEACHER_UNLOCK_KEY = 'vokabelfuchs-teacher'
-
-export function isTeacherUnlocked(): boolean {
-  return sessionStorage.getItem(TEACHER_UNLOCK_KEY) === '1'
-}
 
 /**
  * PIN gate for the areas only adults should open. The PIN is a guard against
@@ -41,7 +35,7 @@ export function PinGate({
       setPin('')
       return
     }
-    sessionStorage.setItem(TEACHER_UNLOCK_KEY, '1')
+    unlockTeacher()
     onUnlock()
   }
 

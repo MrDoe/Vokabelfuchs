@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import type { AppSettings } from '../../lib/types'
+import type { AnswerInputMode, AppSettings } from '../../lib/types'
 
 export interface PersistedSettings extends AppSettings {
   updatedAt: number
@@ -11,7 +11,30 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   activeProviderId: undefined,
   fontScale: 1,
   reducedMotion: false,
+  answerMode: 'text',
   updatedAt: 0,
+}
+
+function validAnswerMode(value: unknown, fallback: AnswerInputMode): AnswerInputMode {
+  return value === 'text' || value === 'ink' ? value : fallback
+}
+
+/**
+ * Existing installations used handwriting exclusively, so version 1 settings
+ * migrate to ink. New installations never run this migration and get the
+ * keyboard-friendly default from DEFAULT_SETTINGS.
+ */
+export function migratePersistedSettings(
+  persisted: unknown,
+  version: number,
+): Partial<PersistedSettings> {
+  const state =
+    persisted && typeof persisted === 'object' ? (persisted as Partial<PersistedSettings>) : {}
+  const fallbackMode: AnswerInputMode = version < 2 ? 'ink' : 'text'
+  return {
+    ...state,
+    answerMode: validAnswerMode(state.answerMode, fallbackMode),
+  }
 }
 
 export interface SettingsState extends PersistedSettings {
@@ -25,6 +48,7 @@ export function selectPersistedSettings(state: PersistedSettings): PersistedSett
     activeProviderId: state.activeProviderId,
     fontScale: state.fontScale,
     reducedMotion: state.reducedMotion,
+    answerMode: state.answerMode,
     updatedAt: state.updatedAt ?? 0,
   }
 }
@@ -38,8 +62,9 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: 'vokabelfuchs-settings',
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => localStorage),
+      migrate: migratePersistedSettings,
       partialize: (state) => selectPersistedSettings(state),
     },
   ),

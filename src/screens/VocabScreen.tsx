@@ -1,6 +1,7 @@
 import { ArrowRight, Camera, CheckCircle, Eye, PencilSimple, Trash, Warning } from '@phosphor-icons/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { EmptyState, StatCard, cx } from '../components/ui'
+import { EmptyState, Segmented, StatCard } from '../components/ui'
+import { cx } from '../lib/cx'
 import { useSettings } from '../features/settings/store'
 import { scanVocabPage } from '../features/vocab/extract'
 import {
@@ -9,41 +10,48 @@ import {
   type VocabCheckResult,
 } from '../features/vocab/check'
 import {
-  filledInkCount,
+  filledAnswerCount,
   groupVocabIntoUnits,
   isUnitComplete,
 } from '../features/vocab/sets'
 import { VocabInkAnswer } from '../features/vocab/VocabInkAnswer'
+import { VocabTextAnswer } from '../features/vocab/VocabTextAnswer'
 import { provenanceLabel } from '../features/vocab/prompt'
 import {
-  recordVocabPractice,
-  saveVocabInk,
+  recordVocabUnitPractice,
+  saveVocabAnswer,
   saveVocabItems,
   useVocab,
-  useVocabAnswers,
+  useVocabAnswersData,
 } from '../features/vocab/repository'
 import type { ExtractedVocabItem } from '../features/vocab/schema'
 import { compareGermanWords } from '../lib/text'
 import { useProviders } from '../lib/hooks'
-import type { Stroke } from '../lib/types'
+import type { AnswerValue, Stroke, VocabAnswer } from '../lib/types'
 
 type Tab = 'scan' | 'practice'
 type ScanPhase = 'idle' | 'ready' | 'reading' | 'done' | 'error'
 type Draft = ExtractedVocabItem & { keep: boolean }
 
+function storedAnswer(answer: VocabAnswer | undefined): AnswerValue {
+  return { strokes: answer?.strokes ?? [], text: answer?.text ?? '' }
+}
+
 export function VocabScreen() {
   const settings = useSettings()
   const providers = useProviders()
-  const activeModel =
-    providers.find((provider) => provider.id === settings.activeProviderId)?.model ?? providers[0]?.model
+  const activeProfile =
+    providers.find((provider) => provider.id === settings.activeProviderId) ?? providers[0]
+  const activeModel = activeProfile?.model
   const vocab = useVocab()
-  const answers = useVocabAnswers()
+  const storedAnswers = useVocabAnswersData()
   const [tab, setTab] = useState<Tab>('scan')
 
   // Scan state -------------------------------------------------------------
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const previewRef = useRef<string | null>(null)
+  const scanGenerationRef = useRef(0)
   const [scanPhase, setScanPhase] = useState<ScanPhase>('idle')
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
@@ -51,75 +59,115 @@ export function VocabScreen() {
   const [repaired, setRepaired] = useState(false)
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [savedCount, setSavedCount] = useState(0)
+  const [importing, setImporting] = useState(false)
+  const importingRef = useRef(false)
+  const readingRef = useRef(false)
+  const [importError, setImportError] = useState('')
 
   // Practice state ---------------------------------------------------------
-  const [practiceIndex, setPracticeIndex] = useState(0)
-  const [inkByCard, setInkByCard] = useState<Record<string, Stroke[]>>({})
+  const [practiceUnitKey, setPracticeUnitKey] = useState<string | null>(null)
+  const [answersByCard, setAnswersByCard] = useState<Record<string, AnswerValue>>({})
+  const answersLoaded = storedAnswers !== undefined
+  const answersRef = useRef<Record<string, AnswerValue>>({})
+  const loadedUnitKeyRef = useRef<string | null>(null)
+  const textInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
+  const writeQueueRef = useRef<Record<string, Promise<void>>>({})
+  const [answerSaveError, setAnswerSaveError] = useState('')
   const [checkResults, setCheckResults] = useState<Record<string, VocabCheckResult>>({})
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState('')
-  const checkedKeyRef = useRef<string | null>(null)
+  const [checkNotice, setCheckNotice] = useState('')
+  const [checkAttempt, setCheckAttempt] = useState(0)
+  const checkRunRef = useRef(0)
+  const [marking, setMarking] = useState(false)
+  const markingRef = useRef(false)
+  const [practiceError, setPracticeError] = useState('')
 
   const mastered = vocab.filter((card) => card.mastered).length
   const units = useMemo(
     () => groupVocabIntoUnits(vocab.filter((card) => !card.mastered)),
     [vocab],
   )
-  const unit = units[practiceIndex % units.length]
-  const filled = unit ? filledInkCount(unit, inkByCard) : 0
-  const isComplete = unit ? isUnitComplete(unit, inkByCard) : false
+  const unit = units.find((item) => item.key === practiceUnitKey) ?? units[0]
+  const filled = unit ? filledAnswerCount(unit, answersByCard, settings.answerMode) : 0
+  const isComplete = unit ? isUnitComplete(unit, answersByCard, settings.answerMode) : false
 
-  // Existing handwriting is loaded when the unit changes; later db updates
-  // must not reset strokes while the child is still writing.
-  const answersRef = useRef(answers)
+  // Load both typed and handwritten answers when the practice unit changes.
+  // Later database updates for the same unit must not overwrite active input.
   useEffect(() => {
-    answersRef.current = answers
-  }, [answers])
-  useEffect(() => {
-    if (!unit) return
-    const initial: Record<string, Stroke[]> = {}
-    for (const card of unit.cards) initial[card.id] = answersRef.current[card.id]?.strokes ?? []
-    setInkByCard(initial)
+    if (!unit || !storedAnswers) return
+    if (loadedUnitKeyRef.current === unit.key) return
+    loadedUnitKeyRef.current = unit.key
+    checkRunRef.current += 1
+    const initial: Record<string, AnswerValue> = {}
+    for (const card of unit.cards) initial[card.id] = storedAnswer(storedAnswers[card.id])
+    answersRef.current = initial
+    setAnswersByCard(initial)
     setCheckResults({})
     setCheckError('')
+    setCheckNotice('')
     setChecking(false)
-    // Reset only when the practice unit changes, not on every ink save.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unit?.key])
+    setPracticeError('')
+    setAnswerSaveError('')
+  }, [unit, storedAnswers])
 
-  // No "Lösung zeigen" button: once the whole unit has ink, the handwriting is
-  // checked automatically and the decision result reveals the answers.
   useEffect(() => {
-    if (!unit || !isComplete) return
-    const key = unit.key
-    if (checkedKeyRef.current === key) return
-    checkedKeyRef.current = key
+    if (unit) return
+    loadedUnitKeyRef.current = null
+    answersRef.current = {}
+    setAnswersByCard({})
+  }, [unit])
 
-    const profile = providers.find((item) => item.id === settings.activeProviderId) ?? providers[0]
-    if (!profile) {
-      setCheckError('Kein Anbieter konfiguriert – die Lösungen werden ohne Prüfung angezeigt.')
+  // Once a unit is complete, handwriting may be checked automatically. Text
+  // mode never calls the decision service, and failures never block solutions.
+  useEffect(() => {
+    if (!unit || !isComplete || !answersLoaded) {
+      setChecking(false)
       return
     }
+    if (settings.answerMode !== 'ink') {
+      setChecking(false)
+      setCheckError('')
+      setCheckNotice('')
+      return
+    }
+    if (!activeProfile || activeProfile.decisionEnabled !== true) {
+      setChecking(false)
+      setCheckNotice(
+        activeProfile
+          ? 'Die Handschriftprüfung ist für diesen Anbieter nicht aktiviert – die Lösungen werden ohne Hinweis angezeigt.'
+          : 'Kein KI-Anbieter konfiguriert – die Lösungen werden ohne Prüfung angezeigt.',
+      )
+      return
+    }
+
+    const run = ++checkRunRef.current
     let cancelled = false
     setChecking(true)
-    void checkVocabAnswers(profile, unit.cards, answersRef.current)
+    setCheckError('')
+    setCheckNotice('')
+    const snapshot = answersRef.current
+
+    void checkVocabAnswers(activeProfile, unit.cards, snapshot)
       .then((results) => {
-        if (!cancelled) setCheckResults(results)
+        if (!cancelled && checkRunRef.current === run) setCheckResults(results)
       })
       .catch((cause: unknown) => {
-        if (!cancelled) {
+        if (!cancelled && checkRunRef.current === run) {
           setCheckError(cause instanceof Error ? cause.message : 'Die Prüfung ist fehlgeschlagen.')
         }
       })
       .finally(() => {
-        if (!cancelled) setChecking(false)
+        if (!cancelled && checkRunRef.current === run) setChecking(false)
       })
+
     return () => {
       cancelled = true
     }
-    // Re-check only when the unit or its completeness changes.
+    // The snapshot is intentionally taken when the unit completes, not on every
+    // keystroke or persistence update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unit?.key, isComplete])
+  }, [unit?.key, isComplete, settings.answerMode, checkAttempt, activeProfile, answersLoaded])
 
   useEffect(() => {
     return () => {
@@ -127,9 +175,16 @@ export function VocabScreen() {
     }
   }, [])
 
+  function clearPreview() {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current)
+    previewRef.current = null
+    setPreview(null)
+  }
+
   function onFile(selected: File | undefined): void {
     if (!selected) return
-    if (previewRef.current) URL.revokeObjectURL(previewRef.current)
+    scanGenerationRef.current += 1
+    clearPreview()
     const url = URL.createObjectURL(selected)
     previewRef.current = url
     setPreview(url)
@@ -138,64 +193,144 @@ export function VocabScreen() {
     setWarnings([])
     setSavedCount(0)
     setError('')
+    setImportError('')
     setScanPhase('ready')
   }
 
   async function runScan(): Promise<void> {
-    if (!file) return
+    if (!file || readingRef.current) return
+    const generation = scanGenerationRef.current
+    readingRef.current = true
     setScanPhase('reading')
     setError('')
+    setImportError('')
     setProgress('')
     try {
       const result = await scanVocabPage(file, setProgress)
+      if (generation !== scanGenerationRef.current) return
       setDrafts(result.items.map((item) => ({ ...item, keep: true })))
       setWarnings(result.warnings)
       setRepaired(result.repaired)
       setScanPhase('done')
     } catch (cause) {
+      if (generation !== scanGenerationRef.current) return
       setError(cause instanceof Error ? cause.message : 'Der Scan ist fehlgeschlagen.')
       setScanPhase('error')
+    } finally {
+      readingRef.current = false
     }
   }
 
   async function importSelected(): Promise<void> {
+    if (importingRef.current) return
     const chosen = drafts.filter((draft) => draft.keep)
     if (chosen.length === 0) return
-    const count = await saveVocabItems(
-      chosen.map((draft) => ({
-        german: draft.german,
-        article: draft.article,
-        english: draft.english,
-        partOfSpeech: draft.partOfSpeech,
-        example: draft.example,
-        sourceText: draft.sourceText,
-        termSource: draft.termSource,
-        translationSource: draft.translationSource,
-        needsReview: draft.needsReview,
-        notes: draft.notes,
-      })),
-    )
-    setSavedCount(count)
-    setDrafts([])
-    setFile(null)
-    setPreview(null)
-    setScanPhase('idle')
-    setTab('practice')
+    importingRef.current = true
+    setImporting(true)
+    setImportError('')
+    try {
+      const count = await saveVocabItems(
+        chosen.map((draft) => ({
+          german: draft.german,
+          article: draft.article,
+          english: draft.english,
+          partOfSpeech: draft.partOfSpeech,
+          example: draft.example,
+          sourceText: draft.sourceText,
+          termSource: draft.termSource,
+          translationSource: draft.translationSource,
+          needsReview: draft.needsReview,
+          notes: draft.notes,
+        })),
+      )
+      scanGenerationRef.current += 1
+      setSavedCount(count)
+      setDrafts([])
+      setFile(null)
+      clearPreview()
+      setScanPhase('idle')
+      setTab('practice')
+    } catch (cause) {
+      setImportError(
+        cause instanceof Error
+          ? `Import fehlgeschlagen: ${cause.message}`
+          : 'Import fehlgeschlagen. Die Auswahl bleibt erhalten – bitte erneut versuchen.',
+      )
+    } finally {
+      importingRef.current = false
+      setImporting(false)
+    }
+  }
+
+  function queueAnswerSave(id: string, answer: AnswerValue) {
+    const previous = writeQueueRef.current[id] ?? Promise.resolve()
+    const next = previous
+      .catch(() => undefined)
+      .then(() => saveVocabAnswer(id, answer))
+    writeQueueRef.current[id] = next
+    void next
+      .then(() => setAnswerSaveError(''))
+      .catch((cause: unknown) => {
+        console.error('Antwort konnte nicht gespeichert werden.', cause)
+        setAnswerSaveError(
+          'Eine Antwort konnte nicht gespeichert werden. Prüfe den Speicherplatz und versuche es erneut.',
+        )
+      })
+  }
+
+  function changeAnswer(id: string, patch: Partial<AnswerValue>): void {
+    const current = answersRef.current[id] ?? { strokes: [] }
+    const next = { ...current, ...patch }
+    const all = { ...answersRef.current, [id]: next }
+    answersRef.current = all
+    setAnswersByCard(all)
+    queueAnswerSave(id, next)
+  }
+
+  function changeText(id: string, text: string): void {
+    changeAnswer(id, { text })
   }
 
   function changeInk(id: string, strokes: Stroke[]): void {
-    setInkByCard((current) => ({ ...current, [id]: strokes }))
-    void saveVocabInk(id, strokes)
+    changeAnswer(id, { strokes })
   }
 
-  function nextUnit(): void {
-    setPracticeIndex((index) => index + 1)
-  }
-
-  function markUnit(value: boolean): void {
+  function focusNextText(cardId: string): void {
     if (!unit) return
-    for (const card of unit.cards) void recordVocabPractice(card.id, value)
-    nextUnit()
+    const index = unit.cards.findIndex((card) => card.id === cardId)
+    for (let nextIndex = index + 1; nextIndex < unit.cards.length; nextIndex += 1) {
+      const target = textInputRefs.current[unit.cards[nextIndex].id]
+      if (target) {
+        target.focus()
+        return
+      }
+    }
+  }
+
+  async function markUnit(value: boolean): Promise<void> {
+    if (!unit || markingRef.current) return
+    markingRef.current = true
+    setMarking(true)
+    setPracticeError('')
+    try {
+      await Promise.allSettled(unit.cards.map((card) => writeQueueRef.current[card.id]))
+      const currentIndex = units.findIndex((item) => item.key === unit.key)
+      const next = units.length > 1 ? units[(currentIndex + 1) % units.length] : undefined
+      await recordVocabUnitPractice(
+        unit.cards.map((card) => card.id),
+        value,
+      )
+      setPracticeUnitKey(next?.key ?? null)
+    } catch (cause) {
+      setPracticeError(
+        cause instanceof Error
+          ? `Bewertung konnte nicht gespeichert werden: ${cause.message}`
+          : 'Bewertung konnte nicht gespeichert werden. Bitte erneut versuchen.',
+      )
+    } finally {
+      markingRef.current = false
+      setMarking(false)
+    }
   }
 
   return (
@@ -205,7 +340,8 @@ export function VocabScreen() {
           <p className="text-xs font-bold uppercase tracking-widest text-primary">Vokabelfuchs</p>
           <h1 className="mt-1 text-3xl font-extrabold">Deutsch → Englisch</h1>
           <p className="mt-1 text-sm text-ink-soft">
-            Buchseite fotografieren, Vokabeln übernehmen und die englische Übersetzung mit dem Apple Pencil schreiben.
+            Buchseite fotografieren, Vokabeln übernehmen und die englische Übersetzung mit Tastatur,
+            Stift oder Finger schreiben.
           </p>
         </div>
         <div className="flex gap-1 rounded-2xl border border-border bg-white/70 p-1">
@@ -252,6 +388,11 @@ export function VocabScreen() {
               ) : null}
               <a className="underline" href="#/lehrer/ai">in der KI-Anbindung ändern</a>
             </p>
+            {!activeProfile && (
+              <p className="mt-2 text-xs text-muted">
+                Ohne KI-Anbieter kannst du Vokabeln manuell im Lehrerbereich anlegen und mit der Tastatur üben.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -374,6 +515,7 @@ export function VocabScreen() {
                       aria-label={`${draft.german} entfernen`}
                       className="btn-icon !min-h-9 !min-w-9 text-muted hover:text-danger"
                       onClick={() => setDrafts((items) => items.filter((_, itemIndex) => itemIndex !== index))}
+                      disabled={importing}
                     >
                       <Trash size={16} />
                     </button>
@@ -383,13 +525,18 @@ export function VocabScreen() {
                   </div>
                 ))}
               </div>
+              {importError && (
+                <p className="flex items-start gap-2 rounded-2xl bg-danger-soft p-3 text-sm text-danger">
+                  <Warning size={17} className="mt-0.5 shrink-0" /> {importError}
+                </p>
+              )}
               <button
                 type="button"
                 className="btn-primary w-full"
                 onClick={() => void importSelected()}
-                disabled={!drafts.some((draft) => draft.keep)}
+                disabled={importing || !drafts.some((draft) => draft.keep)}
               >
-                <CheckCircle size={18} /> Auswahl übernehmen
+                <CheckCircle size={18} /> {importing ? 'Wird übernommen …' : 'Auswahl übernehmen'}
               </button>
             </div>
           )}
@@ -404,13 +551,18 @@ export function VocabScreen() {
               title={vocab.length === 0 ? 'Noch keine Vokabeln' : 'Alle Vokabeln sitzen!'}
               description={
                 vocab.length === 0
-                  ? 'Scanne zuerst eine Buchseite und übernimm die gefundenen Vokabeln.'
+                  ? 'Scanne eine Buchseite oder lege Vokabeln manuell an. Mit der Tastatur kannst du sofort üben – ganz ohne KI.'
                   : 'Du hast jede Vokabel als sicher markiert. Neue kommen mit dem nächsten Scan dazu.'
               }
               action={
-                <button type="button" className="btn-primary" onClick={() => setTab('scan')}>
-                  Seite scannen <ArrowRight size={17} />
-                </button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" className="btn-primary" onClick={() => setTab('scan')}>
+                    Seite scannen <ArrowRight size={17} />
+                  </button>
+                  <a className="btn-ghost" href="#/lehrer/vokabeln">
+                    Vokabeln manuell anlegen
+                  </a>
+                </div>
               }
             />
           ) : (
@@ -418,12 +570,31 @@ export function VocabScreen() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted">
                 <span>
                   {unit.setId ? `Set „${unit.setId}"` : 'Einzelne Vokabel'} ·{' '}
-                  {(practiceIndex % units.length) + 1} von {units.length} offenen Einheiten
+                  {units.findIndex((item) => item.key === unit.key) + 1} von {units.length} offenen Einheiten
                 </span>
                 <span>
                   {filled}/{unit.cards.length} ausgefüllt
                 </span>
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted">Antwort eingeben</span>
+                <Segmented
+                  label="Antwort eingeben"
+                  value={settings.answerMode}
+                  options={[
+                    { value: 'text', label: 'Tastatur' },
+                    { value: 'ink', label: 'Handschrift' },
+                  ]}
+                  onChange={(value) => settings.update({ answerMode: value })}
+                />
+              </div>
+
+              {answerSaveError && (
+                <p className="flex items-start gap-2 rounded-2xl bg-danger-soft p-3 text-sm text-danger">
+                  <Warning size={17} className="mt-0.5 shrink-0" /> {answerSaveError}
+                </p>
+              )}
 
               <div className="space-y-3">
                 {unit.cards.map((card) => (
@@ -440,11 +611,29 @@ export function VocabScreen() {
                       <p className="mt-1 text-xs text-muted">Noch nicht geprüft – bitte mit dem Buch vergleichen.</p>
                     )}
                     <div className="mt-3 text-left">
-                      <span className="label">Deine Antwort mit dem Apple Pencil</span>
-                      <VocabInkAnswer
-                        strokes={inkByCard[card.id] ?? []}
-                        onChange={(strokes) => changeInk(card.id, strokes)}
-                      />
+                      <span className="label">
+                        {settings.answerMode === 'text'
+                          ? 'Deine Antwort mit der Tastatur'
+                          : 'Deine Antwort mit Stift, Maus oder Finger'}
+                      </span>
+                      {settings.answerMode === 'text' ? (
+                        <VocabTextAnswer
+                          value={answersByCard[card.id]?.text ?? ''}
+                          onChange={(value) => changeText(card.id, value)}
+                          ariaLabel={`Englische Übersetzung für ${card.german} eingeben`}
+                          disabled={isComplete}
+                          onEnter={() => focusNextText(card.id)}
+                          inputRef={(element) => {
+                            textInputRefs.current[card.id] = element
+                          }}
+                        />
+                      ) : (
+                        <VocabInkAnswer
+                          strokes={answersByCard[card.id]?.strokes ?? []}
+                          onChange={(strokes) => changeInk(card.id, strokes)}
+                          disabled={isComplete}
+                        />
+                      )}
                     </div>
                   </div>
                 ))}
@@ -460,7 +649,19 @@ export function VocabScreen() {
                 </p>
               ) : (
                 <div className="space-y-3" aria-live="polite">
-                  {checkError && <p className="text-center text-xs text-muted">{checkError}</p>}
+                  {checkNotice && <p className="text-center text-xs text-muted">{checkNotice}</p>}
+                  {checkError && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-danger-soft p-3 text-center text-xs text-danger">
+                      <span>{checkError}</span>
+                      <button
+                        type="button"
+                        className="btn-ghost !min-h-8 !px-3 text-xs"
+                        onClick={() => setCheckAttempt((attempt) => attempt + 1)}
+                      >
+                        Erneut prüfen
+                      </button>
+                    </div>
+                  )}
                   {unit.cards.map((card) => {
                     const result = checkResults[card.id]
                     return (
@@ -480,11 +681,26 @@ export function VocabScreen() {
                       </div>
                     )
                   })}
+                  {practiceError && (
+                    <p className="flex items-start gap-2 rounded-2xl bg-danger-soft p-3 text-sm text-danger">
+                      <Warning size={17} className="mt-0.5 shrink-0" /> {practiceError}
+                    </p>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" className="btn-ghost" onClick={() => markUnit(false)}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => void markUnit(false)}
+                      disabled={marking}
+                    >
                       Noch üben
                     </button>
-                    <button type="button" className="btn-primary" onClick={() => markUnit(true)}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void markUnit(true)}
+                      disabled={marking}
+                    >
                       <CheckCircle size={18} /> Gewusst
                     </button>
                   </div>

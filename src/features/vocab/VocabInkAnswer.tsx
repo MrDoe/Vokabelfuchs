@@ -1,6 +1,6 @@
 import { Eraser, Trash } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { cx } from '../../components/ui'
+import { cx } from '../../lib/cx'
 import type { Stroke } from '../../lib/types'
 import { GapInk } from '../pencil/GapInk'
 
@@ -11,9 +11,9 @@ interface VocabInkAnswerProps {
 }
 
 /**
- * Writing surface for the English answer. Reuses GapInk so Pencil pressure,
- * Scribble suppression and the double-tap eraser behave exactly as in gaps.
- * The ink is never OCR'd: the child or teacher checks it against the solution.
+ * Writing surface for the English answer. Reuses GapInk so pen pressure,
+ * mouse/finger input, Scribble suppression and the double-tap eraser behave
+ * consistently. The ink is never OCR'd: the child checks it against the solution.
  */
 export function VocabInkAnswer({ strokes, onChange, disabled = false }: VocabInkAnswerProps) {
   const [eraser, setEraser] = useState(false)
@@ -24,7 +24,7 @@ export function VocabInkAnswer({ strokes, onChange, disabled = false }: VocabInk
         <GapInk
           strokes={strokes}
           onChange={onChange}
-          ariaLabel="Englische Übersetzung mit dem Apple Pencil schreiben"
+          ariaLabel="Englische Übersetzung mit Stift, Maus oder Finger schreiben"
           disabled={disabled}
           eraser={eraser}
           onToggleEraser={() => setEraser((value) => !value)}

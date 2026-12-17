@@ -1,7 +1,8 @@
 import { Cards, LockKey, Plugs } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { PinGate, TEACHER_UNLOCK_KEY, isTeacherUnlocked } from '../../components/PinGate'
-import { cx } from '../../components/ui'
+import { PinGate } from '../../components/PinGate'
+import { cx } from '../../lib/cx'
+import { isTeacherUnlocked, lockTeacher } from '../../features/settings/session'
 import { routeToPath, type TeacherTab } from '../../lib/router'
 import { AiTab } from './AiTab'
 import { VocabTab } from './VocabTab'
@@ -40,7 +41,7 @@ export function TeacherScreen({ tab }: { tab: TeacherTab }) {
           type="button"
           className="btn-ghost"
           onClick={() => {
-            sessionStorage.removeItem(TEACHER_UNLOCK_KEY)
+            lockTeacher()
             setUnlocked(false)
           }}
         >

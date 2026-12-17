@@ -1,5 +1,5 @@
 import { decisionVerdict, systemOneDecision } from '../ai/decision'
-import type { ProviderProfile, VocabAnswer, VocabCard } from '../../lib/types'
+import type { AnswerValue, ProviderProfile, VocabCard } from '../../lib/types'
 import { strokesToDataUrl } from './inkImage'
 
 export interface VocabCheckResult {
@@ -21,9 +21,9 @@ export const VERDICT_LABEL: Record<VocabCheckResult['verdict'], string> = {
 export async function checkVocabAnswers(
   profile: ProviderProfile,
   cards: VocabCard[],
-  answers: Record<string, VocabAnswer>,
+  answers: Record<string, AnswerValue>,
 ): Promise<Record<string, VocabCheckResult>> {
-  const targets = cards.filter((card) => (answers[card.id]?.strokes.length ?? 0) > 0)
+  const targets = cards.filter((card) => (answers[card.id]?.strokes?.length ?? 0) > 0)
   const pairs = await Promise.all(
     targets.map(async (card) => {
       const reply = await systemOneDecision(

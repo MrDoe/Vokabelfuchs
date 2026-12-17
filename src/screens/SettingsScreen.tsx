@@ -1,6 +1,14 @@
-import { GearSix, Trash, WarningCircle } from '@phosphor-icons/react'
-import { useState } from 'react'
-import { PinGate, isTeacherUnlocked } from '../components/PinGate'
+import { DownloadSimple, GearSix, Trash, UploadSimple, WarningCircle } from '@phosphor-icons/react'
+import { useRef, useState } from 'react'
+import { PinGate } from '../components/PinGate'
+import { isTeacherUnlocked } from '../features/settings/session'
+import {
+  createBackup,
+  downloadBackup,
+  readBackupFile,
+  restoreBackup,
+  type VokabelfuchsBackup,
+} from '../features/backup/backup'
 import { InlineNote, Modal, Segmented } from '../components/ui'
 import { clearLearningData } from '../lib/db'
 import { useSettings } from '../features/settings/store'
@@ -51,7 +59,15 @@ export function SettingsScreen() {
   const [pinMessage, setPinMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [cleared, setCleared] = useState(false)
+  const [clearError, setClearError] = useState('')
+  const [clearing, setClearing] = useState(false)
   const [unlocked, setUnlocked] = useState(isTeacherUnlocked)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupMessage, setBackupMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(
+    null,
+  )
+  const [pendingRestore, setPendingRestore] = useState<VokabelfuchsBackup | null>(null)
+  const restoreInputRef = useRef<HTMLInputElement | null>(null)
 
   function changePin() {
     if (pinCurrent !== settings.pin) {
@@ -74,9 +90,96 @@ export function SettingsScreen() {
   }
 
   async function clearData() {
-    await clearLearningData()
-    setConfirmClear(false)
-    setCleared(true)
+    if (clearing) return
+    setClearing(true)
+    setClearError('')
+    try {
+      await clearLearningData()
+      setConfirmClear(false)
+      setCleared(true)
+      setBackupMessage(null)
+    } catch (cause) {
+      console.error('Lerndaten konnten nicht gelöscht werden.', cause)
+      setClearError(
+        cause instanceof Error
+          ? `Löschen fehlgeschlagen: ${cause.message}`
+          : 'Löschen fehlgeschlagen. Bitte erneut versuchen.',
+      )
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  async function exportBackup() {
+    if (backupBusy) return
+    setBackupBusy(true)
+    setBackupMessage(null)
+    try {
+      const backup = await createBackup()
+      downloadBackup(backup)
+      setBackupMessage({
+        tone: 'success',
+        text: `Sicherung mit ${backup.vocab.length} Vokabeln und ${backup.answers.length} Antworten wurde heruntergeladen.`,
+      })
+    } catch (cause) {
+      console.error('Sicherung konnte nicht erstellt werden.', cause)
+      setBackupMessage({
+        tone: 'danger',
+        text:
+          cause instanceof Error
+            ? `Export fehlgeschlagen: ${cause.message}`
+            : 'Export fehlgeschlagen. Bitte erneut versuchen.',
+      })
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  async function chooseBackupFile(file: File | undefined) {
+    if (!file || backupBusy) return
+    setBackupBusy(true)
+    setBackupMessage(null)
+    try {
+      const backup = await readBackupFile(file)
+      setPendingRestore(backup)
+    } catch (cause) {
+      setBackupMessage({
+        tone: 'danger',
+        text: cause instanceof Error ? cause.message : 'Die Sicherungsdatei konnte nicht gelesen werden.',
+      })
+    } finally {
+      setBackupBusy(false)
+      if (restoreInputRef.current) restoreInputRef.current.value = ''
+    }
+  }
+
+  async function confirmRestore() {
+    if (!pendingRestore || backupBusy) return
+    setBackupBusy(true)
+    setBackupMessage(null)
+    try {
+      await restoreBackup(pendingRestore)
+      const count = pendingRestore.vocab.length
+      const answerCount = pendingRestore.answers.length
+      setPendingRestore(null)
+      setCleared(false)
+      setBackupMessage({
+        tone: 'success',
+        text: `Sicherung wiederhergestellt: ${count} Vokabeln und ${answerCount} Antworten.`,
+      })
+    } catch (cause) {
+      console.error('Sicherung konnte nicht wiederhergestellt werden.', cause)
+      setPendingRestore(null)
+      setBackupMessage({
+        tone: 'danger',
+        text:
+          cause instanceof Error
+            ? `Wiederherstellen fehlgeschlagen: ${cause.message}`
+            : 'Wiederherstellen fehlgeschlagen. Die bisherigen Daten bleiben erhalten.',
+      })
+    } finally {
+      setBackupBusy(false)
+    }
   }
 
   if (!unlocked) {
@@ -177,20 +280,58 @@ export function SettingsScreen() {
       <section className="clay-card space-y-3 px-5 py-4">
         <h2 className="text-lg font-bold">Daten</h2>
         <p className="text-sm text-ink-soft">
-          Vokabeln und handschriftliche Antworten liegen in der lokalen Datenbank dieses Browsers.
+          Vokabeln, getippte Antworten und Handschrift liegen in der lokalen Datenbank dieses Browsers.
           Beim Löschen der Websitedaten verschwinden sie ebenfalls.
         </p>
+        <p className="text-xs leading-relaxed text-muted">
+          Eine Sicherung enthält Vokabeln, Lernfortschritt und Antworten. KI-Schlüssel, PIN und
+          Darstellungseinstellungen werden nicht exportiert.
+        </p>
         {cleared && <InlineNote tone="success">Alle Vokabeln und Antworten wurden gelöscht.</InlineNote>}
-        <button type="button" className="btn-ghost text-danger" onClick={() => setConfirmClear(true)}>
-          <Trash size={18} /> Lerndaten löschen
-        </button>
+        {clearError && <InlineNote tone="danger">{clearError}</InlineNote>}
+        {backupMessage && <InlineNote tone={backupMessage.tone}>{backupMessage.text}</InlineNote>}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => void exportBackup()}
+            disabled={backupBusy || clearing}
+          >
+            <DownloadSimple size={18} /> {backupBusy ? 'Bitte warten …' : 'Sicherung exportieren'}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => restoreInputRef.current?.click()}
+            disabled={backupBusy || clearing}
+          >
+            <UploadSimple size={18} /> Sicherung importieren
+          </button>
+          <input
+            ref={restoreInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="sr-only"
+            aria-label="Sicherungsdatei auswählen"
+            onChange={(event) => void chooseBackupFile(event.target.files?.[0])}
+          />
+          <button
+            type="button"
+            className="btn-ghost text-danger"
+            onClick={() => setConfirmClear(true)}
+            disabled={clearing || backupBusy}
+          >
+            <Trash size={18} /> Lerndaten löschen
+          </button>
+        </div>
       </section>
 
       <section className="clay-card space-y-2 px-5 py-4">
         <h2 className="text-lg font-bold">Über Vokabelfuchs</h2>
         <p className="text-sm leading-relaxed text-ink-soft">
           Vokabelfuchs ist eine eigenständige, offline-fähige Vokabeltrainer-App: Buchseite fotografieren,
-          Vokabeln per Vision-KI lesen, übernehmen und die englische Übersetzung mit dem Apple Pencil schreiben.
+          Vokabeln per Vision-KI lesen oder manuell anlegen und die englische Übersetzung mit Tastatur,
+          Stift oder Finger schreiben.
         </p>
         <p className="text-xs text-muted">Version 0.1.0 · keine Cloud · keine Werbung</p>
         <div className="flex items-start gap-2 rounded-2xl bg-secondary-soft/60 p-3 text-xs text-warning">
@@ -203,6 +344,41 @@ export function SettingsScreen() {
       </section>
 
       <Modal
+        open={pendingRestore !== null}
+        onClose={() => {
+          if (!backupBusy) setPendingRestore(null)
+        }}
+        title="Sicherung wiederherstellen?"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setPendingRestore(null)}
+              disabled={backupBusy}
+            >
+              Abbrechen
+            </button>
+            <button
+              type="button"
+              className="btn-primary !bg-danger"
+              onClick={() => void confirmRestore()}
+              disabled={backupBusy}
+            >
+              {backupBusy ? 'Stellt wieder her …' : 'Ersetzen und wiederherstellen'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed text-ink-soft">
+          Die aktuelle Lernliste wird durch die Sicherung mit{' '}
+          <strong>{pendingRestore?.vocab.length ?? 0} Vokabeln</strong> und{' '}
+          <strong>{pendingRestore?.answers.length ?? 0} Antworten</strong> ersetzt. KI-Einstellungen,
+          PIN und Darstellung bleiben erhalten.
+        </p>
+      </Modal>
+
+      <Modal
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Lerndaten wirklich löschen?"
@@ -211,14 +387,19 @@ export function SettingsScreen() {
             <button type="button" className="btn-ghost" onClick={() => setConfirmClear(false)}>
               Abbrechen
             </button>
-            <button type="button" className="btn-primary !bg-danger" onClick={() => void clearData()}>
-              Endgültig löschen
+            <button
+              type="button"
+              className="btn-primary !bg-danger"
+              onClick={() => void clearData()}
+              disabled={clearing}
+            >
+              {clearing ? 'Löscht …' : 'Endgültig löschen'}
             </button>
           </div>
         }
       >
         <p className="text-sm leading-relaxed text-ink-soft">
-          Gelöscht werden alle Vokabeln und alle handschriftlichen Antworten. Die KI-Einstellungen
+          Gelöscht werden alle Vokabeln, getippten Antworten und Handschrift. Die KI-Einstellungen
           und die PIN bleiben erhalten.
         </p>
       </Modal>

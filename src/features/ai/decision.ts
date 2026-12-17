@@ -3,7 +3,7 @@ import { AiError, normalizeBaseURL, type ChatContentPart } from './client'
 
 /**
  * Typed decisions via OpenCode Console System One (Jev). The app reaches it
- * through the same Beam proxy as chat completions, at `<baseURL>/systemone`.
+ * through the same OpenCode proxy as chat completions, at `<baseURL>/systemone`.
  * This is a hint for the teacher, never an automatic grade.
  */
 export type DecisionType = 'noul' | 'choice' | 'score'

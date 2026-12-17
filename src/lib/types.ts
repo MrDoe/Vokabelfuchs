@@ -44,10 +44,17 @@ export interface VocabCard {
   mastered: boolean
 }
 
-/** Durable handwriting for one vocabulary card (the English answer). */
-export interface VocabAnswer {
-  vocabId: string
+export type AnswerInputMode = 'text' | 'ink'
+
+/** A practice answer. Both representations are retained when the input mode changes. */
+export interface AnswerValue {
   strokes: Stroke[]
+  text?: string
+}
+
+/** Durable answer data for one vocabulary card. */
+export interface VocabAnswer extends AnswerValue {
+  vocabId: string
   updatedAt: number
 }
 
@@ -66,6 +73,8 @@ export interface ProviderProfile {
   maxOutputTokens?: number
   /** Which request field carries the output cap; omit to choose automatically. */
   outputTokenParam?: 'max_tokens' | 'max_completion_tokens'
+  /** Whether this provider exposes the System One decision endpoint for handwriting hints. */
+  decisionEnabled?: boolean
   createdAt: number
   updatedAt: number
   lastTest?: { ok: boolean; message: string; at: number; models?: string[] }
@@ -76,4 +85,5 @@ export interface AppSettings {
   activeProviderId?: string
   fontScale: number
   reducedMotion: boolean
+  answerMode: AnswerInputMode
 }

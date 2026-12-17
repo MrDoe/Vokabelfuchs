@@ -9,7 +9,8 @@ import {
   Trash,
 } from '@phosphor-icons/react'
 import { useState, type FormEvent } from 'react'
-import { InlineNote, Modal, cx } from '../../components/ui'
+import { InlineNote, Modal } from '../../components/ui'
+import { cx } from '../../lib/cx'
 import { db } from '../../lib/db'
 import { useProviders } from '../../lib/hooks'
 import { newId } from '../../lib/text'
@@ -25,6 +26,7 @@ interface Draft {
   model: string
   temperature: number
   jsonMode: boolean
+  decisionEnabled: boolean
   /** '' means: let the provider decide. */
   reasoningEffort: string
   /** '' means: automatic budget; otherwise a numeric output-token cap. */
@@ -40,6 +42,7 @@ const EMPTY: Draft = {
   model: 'gpt-4o-mini',
   temperature: 0.8,
   jsonMode: true,
+  decisionEnabled: false,
   reasoningEffort: '',
   maxOutputTokens: '',
   outputTokenParam: '',
@@ -72,15 +75,16 @@ const PRESETS: Array<{ label: string; draft: Partial<Draft>; note: string; local
     note: 'Server im LAN starten und IP eintragen',
   },
   {
-    label: 'OpenCode Go (Beam)',
+    label: 'OpenCode',
     draft: {
-      name: 'OpenCode Go – Beam',
+      name: 'OpenCode',
       baseURL: 'http://localhost:8081/v1',
       model: 'hy4-flash-free',
       reasoningEffort: 'high',
       apiKey: 'sk-vokabelfuchs-local',
+      decisionEnabled: true,
     },
-    note: 'Kostenlos und bildfähig für den Vokabel-Scan; Base-URL ist /beam/v1 derselben Origin',
+    note: 'Allgemeiner OpenCode-Proxy mit konfigurierbarem Upstream; Base-URL ist /opencode/v1 derselben Origin',
     localProxy: true,
   },
 ]
@@ -95,6 +99,9 @@ export function AiTab() {
   const [models, setModels] = useState<string[]>([])
   const [testingDraft, setTestingDraft] = useState(false)
   const [draftTest, setDraftTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const [saveError, setSaveError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const activeId = settings.activeProviderId ?? providers[0]?.id
 
@@ -102,6 +109,7 @@ export function AiTab() {
     setDraft({ ...EMPTY })
     setModels([])
     setDraftTest(null)
+    setSaveError('')
   }
 
   function openEdit(provider: ProviderProfile) {
@@ -113,53 +121,74 @@ export function AiTab() {
       model: provider.model,
       temperature: provider.temperature,
       jsonMode: provider.jsonMode,
+      decisionEnabled: provider.decisionEnabled === true,
       reasoningEffort: provider.reasoningEffort ?? '',
       maxOutputTokens: provider.maxOutputTokens ? String(provider.maxOutputTokens) : '',
       outputTokenParam: provider.outputTokenParam ?? '',
     })
     setModels(provider.lastTest?.models ?? [])
     setDraftTest(null)
+    setSaveError('')
   }
 
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!draft || saving) return
     setSaving(true)
-    const now = Date.now()
-    const existing = draft.id ? providers.find((provider) => provider.id === draft.id) : undefined
-    const profile: ProviderProfile = {
-      id: draft.id ?? newId('prov'),
-      name: draft.name.trim() || 'Mein Anbieter',
-      baseURL: draft.baseURL.trim(),
-      apiKey: draft.apiKey.trim(),
-      model: draft.model.trim(),
-      temperature: Math.min(1.5, Math.max(0, draft.temperature)),
-      jsonMode: draft.jsonMode,
-      reasoningEffort: draft.reasoningEffort.trim() || undefined,
-      maxOutputTokens:
-        draft.maxOutputTokens.trim() && Number(draft.maxOutputTokens) > 0
-          ? Math.round(Number(draft.maxOutputTokens))
-          : undefined,
-      outputTokenParam: draft.outputTokenParam || undefined,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-      lastTest: existing?.lastTest,
+    setSaveError('')
+    try {
+      const now = Date.now()
+      const existing = draft.id ? providers.find((provider) => provider.id === draft.id) : undefined
+      const profile: ProviderProfile = {
+        id: draft.id ?? newId('prov'),
+        name: draft.name.trim() || 'Mein Anbieter',
+        baseURL: draft.baseURL.trim(),
+        apiKey: draft.apiKey.trim(),
+        model: draft.model.trim(),
+        temperature: Math.min(1.5, Math.max(0, draft.temperature)),
+        jsonMode: draft.jsonMode,
+        decisionEnabled: draft.decisionEnabled,
+        reasoningEffort: draft.reasoningEffort.trim() || undefined,
+        maxOutputTokens:
+          draft.maxOutputTokens.trim() && Number(draft.maxOutputTokens) > 0
+            ? Math.round(Number(draft.maxOutputTokens))
+            : undefined,
+        outputTokenParam: draft.outputTokenParam || undefined,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        lastTest: existing?.lastTest,
+      }
+      await db.providers.put(profile)
+      if (!settings.activeProviderId) settings.update({ activeProviderId: profile.id })
+      setDraft(null)
+    } catch (cause) {
+      console.error('Anbieter konnte nicht gespeichert werden.', cause)
+      setSaveError(
+        cause instanceof Error
+          ? `Speichern fehlgeschlagen: ${cause.message}`
+          : 'Anbieter konnte nicht gespeichert werden. Bitte erneut versuchen.',
+      )
+    } finally {
+      setSaving(false)
     }
-    await db.providers.put(profile)
-    if (!settings.activeProviderId) settings.update({ activeProviderId: profile.id })
-    setSaving(false)
-    setDraft(null)
   }
 
   async function test(provider: ProviderProfile) {
     if (testingId) return
     setTestingId(provider.id)
-    const result = await testConnection(provider)
-    await db.providers.update(provider.id, {
-      lastTest: { ...result, at: Date.now() },
-      updatedAt: Date.now(),
-    })
-    setTestingId(null)
+    setActionError('')
+    try {
+      const result = await testConnection(provider)
+      await db.providers.update(provider.id, {
+        lastTest: { ...result, at: Date.now() },
+        updatedAt: Date.now(),
+      })
+    } catch (cause) {
+      console.error('Anbietertest konnte nicht gespeichert werden.', cause)
+      setActionError('Das Testergebnis konnte nicht gespeichert werden. Bitte erneut versuchen.')
+    } finally {
+      setTestingId(null)
+    }
   }
 
   async function testDraft() {
@@ -170,33 +199,64 @@ export function AiTab() {
     }
     setTestingDraft(true)
     setDraftTest(null)
-    const profile: ProviderProfile = {
-      id: draft.id ?? 'draft',
-      name: draft.name.trim() || 'Mein Anbieter',
-      baseURL: draft.baseURL.trim(),
-      apiKey: draft.apiKey.trim(),
-      model: draft.model.trim(),
-      temperature: draft.temperature,
-      jsonMode: draft.jsonMode,
-      reasoningEffort: draft.reasoningEffort.trim() || undefined,
-      maxOutputTokens:
-        draft.maxOutputTokens.trim() && Number(draft.maxOutputTokens) > 0
-          ? Math.round(Number(draft.maxOutputTokens))
-          : undefined,
-      outputTokenParam: draft.outputTokenParam || undefined,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+    try {
+      const profile: ProviderProfile = {
+        id: draft.id ?? 'draft',
+        name: draft.name.trim() || 'Mein Anbieter',
+        baseURL: draft.baseURL.trim(),
+        apiKey: draft.apiKey.trim(),
+        model: draft.model.trim(),
+        temperature: draft.temperature,
+        jsonMode: draft.jsonMode,
+        decisionEnabled: draft.decisionEnabled,
+        reasoningEffort: draft.reasoningEffort.trim() || undefined,
+        maxOutputTokens:
+          draft.maxOutputTokens.trim() && Number(draft.maxOutputTokens) > 0
+            ? Math.round(Number(draft.maxOutputTokens))
+            : undefined,
+        outputTokenParam: draft.outputTokenParam || undefined,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }
+      const result = await testConnection(profile)
+      const list = result.models ?? []
+      setModels(list)
+      if (list.length > 0) {
+        setDraft((current) =>
+          current && !list.includes(current.model) ? { ...current, model: list[0] } : current,
+        )
+      }
+      setDraftTest(result)
+    } catch (cause) {
+      setDraftTest({
+        ok: false,
+        message: cause instanceof Error ? cause.message : 'Der Verbindungstest ist fehlgeschlagen.',
+      })
+    } finally {
+      setTestingDraft(false)
     }
-    const result = await testConnection(profile)
-    const list = result.models ?? []
-    setModels(list)
-    if (list.length > 0) {
-      setDraft((current) =>
-        current && !list.includes(current.model) ? { ...current, model: list[0] } : current,
+  }
+
+  async function deleteProvider(provider: ProviderProfile) {
+    if (deletingId) return
+    setDeletingId(provider.id)
+    setActionError('')
+    try {
+      await db.providers.delete(provider.id)
+      if (settings.activeProviderId === provider.id) {
+        settings.update({ activeProviderId: undefined })
+      }
+      setConfirmDelete(null)
+    } catch (cause) {
+      console.error('Anbieter konnte nicht gelöscht werden.', cause)
+      setActionError(
+        cause instanceof Error
+          ? `Löschen fehlgeschlagen: ${cause.message}`
+          : 'Anbieter konnte nicht gelöscht werden. Bitte erneut versuchen.',
       )
+    } finally {
+      setDeletingId(null)
     }
-    setDraftTest(result)
-    setTestingDraft(false)
   }
 
   return (
@@ -224,10 +284,10 @@ export function AiTab() {
               title={preset.note}
               onClick={() => {
                 const next = { ...EMPTY, ...preset.draft }
-                // Same-origin: Caddy (Pi) bzw. der Vite-Proxy (Dev) leitet /beam an
-                // den lokalen Beam-Proxy weiter. So funktioniert der Preset auf PC
-                // und iPad, ohne dass Host oder Port geraten werden müssen.
-                if (preset.localProxy) next.baseURL = `${window.location.origin}/beam/v1`
+                // Same-origin: Caddy (Pi) bzw. der Vite-Proxy (Dev) leitet
+                // /opencode an den lokalen OpenCode-Proxy weiter. So funktioniert
+                // der Preset auf PC und iPad, ohne Host oder Port zu raten.
+                if (preset.localProxy) next.baseURL = `${window.location.origin}/opencode/v1`
                 setDraft(next)
               }}
             >
@@ -236,6 +296,10 @@ export function AiTab() {
           ))}
         </div>
       </section>
+
+      {actionError && (
+        <InlineNote tone="danger">{actionError}</InlineNote>
+      )}
 
       {providers.length === 0 ? (
         <InlineNote tone="warning">
@@ -529,6 +593,22 @@ export function AiTab() {
                 </span>
               </span>
             </label>
+            <label className="flex items-start gap-2 rounded-2xl border border-border p-3">
+              <input
+                type="checkbox"
+                checked={draft.decisionEnabled}
+                onChange={(event) => setDraft({ ...draft, decisionEnabled: event.target.checked })}
+                className="mt-1 h-4 w-4 accent-[#2563eb]"
+              />
+              <span>
+                <span className="block text-sm font-semibold">Handschrift-Hinweise mit System One</span>
+                <span className="block text-xs text-muted">
+                  Optional. Der Anbieter muss zusätzlich &lt;baseURL&gt;/systemone unterstützen
+                  (z. B. der OpenCode-Proxy). Für Scan und Tastaturübung nicht nötig.
+                </span>
+              </span>
+            </label>
+            {saveError && <InlineNote tone="danger">{saveError}</InlineNote>}
           </form>
         )}
       </Modal>
@@ -545,16 +625,10 @@ export function AiTab() {
             <button
               type="button"
               className="btn-primary !bg-danger"
-              onClick={() => {
-                if (!confirmDelete) return
-                void db.providers.delete(confirmDelete.id)
-                if (settings.activeProviderId === confirmDelete.id) {
-                  settings.update({ activeProviderId: undefined })
-                }
-                setConfirmDelete(null)
-              }}
+              onClick={() => confirmDelete && void deleteProvider(confirmDelete)}
+              disabled={deletingId !== null}
             >
-              Löschen
+              {deletingId ? 'Löscht …' : 'Löschen'}
             </button>
           </div>
         }

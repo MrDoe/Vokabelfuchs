@@ -3,72 +3,103 @@
 Eigenständiger Vokabeltrainer (Deutsch → Englisch), herausgelöst aus **Lesedetektivin**:
 Buchseite mit Kamera oder Dateiauswahl fotografieren, Vokabeln per Vision-KI lesen und in einer
 Korrekturliste übernehmen. Beim Üben erscheint nur der deutsche Begriff; die englische Übersetzung
-wird mit dem Apple Pencil geschrieben und – ohne OCR – optional von einem Entscheidungsmodell als
-Hinweis geprüft. Danach entscheidet das Kind selbst mit „Gewusst / Noch üben".
+wird mit der **Tastatur** oder **Handschrift** (Apple Pencil, anderer Stift, Maus oder Finger)
+geschrieben. Die KI-Prüfung der Handschrift ist optional – danach entscheidet das Kind selbst mit
+„Gewusst / Noch üben".
 
 Alles läuft offline-first im Browser (IndexedDB + localStorage), es gibt keinen Server und keine
-Cloud. Der einzige Netzwerkzugriff ist der konfigurierte OpenAI-kompatible KI-Anbieter.
+Cloud. Der einzige Netzwerkzugriff ist der optional konfigurierte OpenAI-kompatible KI-Anbieter.
 
 ## Funktionen
 
+- **Ohne KI startklar**: Vokabeln manuell im Lehrerbereich anlegen und sofort mit der Tastatur
+  üben. Der Seiten-Scan und die Handschriftprüfung sind optionale Ergänzungen.
 - **Scannen**: Foto aufnehmen oder auswählen, im Browser auf max. 2000 px verkleinern (Metadaten
   werden durch Neu-Encoding entfernt), von der KI als Vokabelpaare einlesen lassen, Korrekturliste
   prüfen, Auswahl übernehmen. `needsReview` lässt sich von der KI nicht abschalten, wenn etwas
   nicht wörtlich auf der Seite steht.
-- **Üben**: Vokabeln werden nach Sets gruppiert (Vokabeln ohne Set einzeln). Jedes Wort bekommt ein
-  Tintenfeld; sobald alle Wörter einer Einheit geschrieben sind, wird die Tinte automatisch an den
-  Entscheidungsdienst geschickt (sofern ein Anbieter konfiguriert ist) und danach die Lösung
-  angezeigt. Das Kind markiert die Einheit als „Gewusst" oder „Noch üben".
+- **Üben**: Vokabeln werden nach Sets gruppiert (Vokabeln ohne Set einzeln). Pro Einheit kann
+  zwischen **Tastatur** und **Handschrift** gewechselt werden; beide Antwortarten bleiben erhalten.
+  Sobald alle Wörter einer Einheit beantwortet sind, werden die Lösungen angezeigt. Bei aktivierter
+  Handschriftprüfung liefert ein Entscheidungsmodell zusätzlich einen Hinweis.
 - **Lehrerbereich** (PIN-geschützt, Standard-PIN `1234`): Vokabeln manuell hinzufügen, Sets anlegen,
-  umbenennen und auflösen, Vokabeln bearbeiten/löschen, Handschrift optional prüfen lassen sowie
-  die KI-Anbindung konfigurieren.
+  umbenennen und auflösen, Vokabeln bearbeiten/löschen sowie die KI-Anbindung konfigurieren.
 - **Einstellungen** (PIN-geschützt): Schriftgröße, Bewegungen reduzieren, PIN ändern, Lerndaten
-  löschen.
+  als JSON exportieren/wiederherstellen und Lerndaten löschen.
 - **PWA**: Manifest, Service Worker und Icons für Installation auf iPad/Desktop.
-- **Datenschutz**: Foto verlässt das Gerät nur für den Scan an den konfigurierten Anbieter und wird
-  nie in IndexedDB gespeichert. Schlüssel liegen lokal im Browser.
+- **Datenschutz**: Fotos verlassen das Gerät nur für den Scan an den konfigurierten Anbieter und
+  werden nie in IndexedDB gespeichert. Schlüssel liegen lokal im Browser.
 
-## Schnellstart
+## Voraussetzungen
+
+- Node.js **22 LTS** empfohlen (unterstützt werden `^20.19.0` oder `>=22.12.0`)
+- Ein moderner Browser; für PWA-Installation und Service Worker wird HTTPS benötigt
+
+## Schnellstart ohne KI
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Dann `http://localhost:5173` öffnen.
+Dann `http://localhost:5173` öffnen. Im Lehrerbereich (Standard-PIN `1234`) unter **Vokabeln**
+Wörter anlegen und unter **Üben** mit der Tastatur trainieren. Dafür werden weder KI noch Netzwerk
+noch ein Stift benötigt.
 
-### Im lokalen Netzwerk (iPad)
+## Im lokalen Netzwerk (iPad)
 
 ```bash
-npm run build
-npm run preview -- --host 0.0.0.0 --port 4173
+npm run dev:lan
 ```
 
-Auf dem iPad `http://<LAN-IP>:4173` öffnen. Für PWA-Installation/Service Worker braucht es HTTPS.
+Der Befehl startet Vite auf allen Netzwerkschnittstellen, gibt lokale und LAN-Adressen aus und
+beendet sich mit Strg+C sauber. Auf dem iPad die angezeigte `http://<LAN-IP>:5173` öffnen. Für
+PWA-Installation/Service Worker braucht es HTTPS.
 
-## KI einrichten
+## KI einrichten (optional)
 
 1. **Lehrer** öffnen (Standard-PIN `1234`) → **KI-Anbindung**.
 2. Anbieter hinzufügen: jede OpenAI-kompatible Chat-Completions-API (`/chat/completions`).
    Für den Scan muss das Modell Bilder lesen können.
 3. Base-URL, Modell und Schlüssel eintragen → **Verbindung testen** → **Aktivieren**.
-4. Optional Preset **OpenCode Go (Beam)**: nutzt `<eigene Origin>/beam/v1`. In Produktion leitet ein
-   Reverse Proxy `/beam` an den lokalen Proxy weiter; in der Entwicklung erledigt das `vite.config.ts`.
-   Auf dem PC: `BEAM_API_KEY=<Go-Key> npm run proxy:beam`.
+4. Die Handschriftprüfung nutzt denselben Anbieter über `<baseURL>/systemone`
+   (System-One-Entscheidung, Modell `jev-1.13-free`). Sie ist pro Anbieter optional und muss
+   unterstützt werden; ohne sie werden die Lösungen trotzdem angezeigt.
 
-Die Handschriftprüfung nutzt denselben Anbieter über `<baseURL>/systemone`
-(System-One-Entscheidung, Modell `jev-1.13-free`). Ohne Anbieter werden die Lösungen trotzdem
-angezeigt, nur ohne Hinweis.
+### Optionaler OpenCode-Proxy
+
+Der Preset **OpenCode** nutzt einen allgemeinen, konfigurierbaren Proxy unter
+`<eigene Origin>/opencode/v1`. Standard-Upstream ist der allgemeine OpenCode-Console-Endpunkt
+`https://opencode.ai/inference/openai/v1`, der mit Console- und Go-Schlüsseln funktioniert und
+freie Modelle wie `hy4-flash-free` sowie `/systemone` anbietet. Mit `OPENCODE_BASE` lässt sich ein
+anderer Gateway setzen (z. B. `https://opencode.ai/inference/go/openai/v1`); wähle dann ein Modell
+aus der beim Verbindungstest geladenen Liste.
+
+```bash
+cp .env.example .env
+# OPENCODE_API_KEY in .env eintragen
+npm run dev:lan
+```
+
+`dev:lan` startet den Proxy automatisch, sobald `OPENCODE_API_KEY` gesetzt ist. Der Proxy lauscht
+standardmäßig nur auf `127.0.0.1:8081`; Vite bzw. in Produktion ein Reverse Proxy leitet `/opencode`
+dorthin weiter. Alle Proxy-Einstellungen stehen in `.env.example`. Ohne Schlüssel startet die App
+normal weiter, nur der OpenCode-Preset bleibt dann unerreichbar.
+
+Für Produktion muss der Reverse Proxy `/opencode/*` auf den lokalen Proxy weiterleiten.
 
 ## Befehle
 
 ```bash
-npm run dev        # Entwicklungsserver
-npm run build      # Typecheck + Produktionsbuild
-npm run preview    # Produktionsbuild lokal ausliefern
-npm test           # Vitest
-npm run lint       # ESLint
-npm run typecheck  # tsc --noEmit
+npm run dev           # Entwicklungsserver
+npm run dev:lan       # Entwicklungsserver im LAN, optional mit OpenCode-Proxy
+npm run build         # Typecheck + Produktionsbuild
+npm run preview       # Produktionsbuild lokal ausliefern
+npm run proxy:opencode # OpenCode-Proxy einzeln starten
+npm test              # Vitest
+npm run lint          # ESLint
+npm run typecheck     # tsc --noEmit
+npm run check         # Typecheck + Lint + Tests
 ```
 
 ## Technik
@@ -78,21 +109,33 @@ npm run typecheck  # tsc --noEmit
 | Vite 8 + React 19 + TypeScript 6 | Build und UI |
 | Tailwind CSS 4 | Design-Tokens und Utilities |
 | Zustand 5 | Einstellungen (localStorage) |
-| Dexie 4 (IndexedDB) | Vokabeln, handschriftliche Antworten, KI-Anbieter |
+| Dexie 4 (IndexedDB) | Vokabeln, getippte/handschriftliche Antworten, KI-Anbieter |
 | Zod 4 | Validierung der KI-Antworten |
 | vite-plugin-pwa | Manifest und Service Worker |
 | Vitest | Tests |
 
+### Daten und Zuverlässigkeit
+
+- Vokabeln, Lernfortschritt, getippte Antworten und Handschrift bleiben lokal in IndexedDB und
+  lassen sich in den Einstellungen als JSON sichern und wiederherstellen (ohne KI-Schlüssel, PIN oder
+  Darstellungseinstellungen).
+- Beim erneuten Scannen bereits vorhandener Vokabeln bleiben Fortschritt und Set-Zuordnung erhalten.
+- KI ist nie Voraussetzung für die Tastaturübung. Fällt die Prüfung aus, werden die Lösungen
+  trotzdem angezeigt und können erneut geprüft werden.
+- Bestehende Installationen mit Handschrift werden beim Upgrade auf Handschrift-Modus migriert;
+  neue Installationen starten mit Tastatur.
+
 ### Projektstruktur
 
 ```
+scripts/            OpenCode-Proxy, LAN-Start und .env-Lader
 src/
-  components/        AppShell, PIN-Gate, UI-Primitives
+  components/       AppShell, Fehlergrenze, PIN-Gate, UI-Primitives
   features/
-    ai/              Client, Entscheidungsdienst, JSON-Extraktion, Beam-Migration
+    ai/              Client, Entscheidungsdienst, JSON-Extraktion, OpenCode-Migration
     pencil/          Handschrift-Canvas (GapInk) und Zeichenlogik
-    settings/        Zustand-Store
-    vocab/           Scan, Schema, Prompt, Sets, Repository, Prüfung, Tintenfeld
-  lib/               Typen, Dexie, Router, Hooks, Textlogik
+    settings/        Zustand-Store und Lehrer-Sitzung
+    vocab/           Scan, Schema, Prompt, Sets, Repository, Prüfung, Tastatur-/Tintenfeld
+  lib/               Typen, Dexie, Router, Hooks, Textlogik, cx
   screens/           Vokabeltrainer, Einstellungen, Lehrerbereich
 ```

@@ -99,7 +99,7 @@ export interface ChatReply {
 }
 
 /**
- * Reasoning endpoints (OpenAI o-series, Beam, …) expect `max_completion_tokens`;
+ * Reasoning endpoints (OpenAI o-series, OpenCode reasoning models, …) expect `max_completion_tokens`;
  * classic chat endpoints expect `max_tokens`. Sending both is rejected by strict
  * gateways, so pick exactly one and keep the other as a one-shot fallback.
  */
@@ -289,7 +289,7 @@ async function requestChatCompletion(
       typeof reasoningValue === 'string' && reasoningValue.trim()
         ? reasoningValue.slice(0, 2000)
         : undefined
-    // Reasoning models (e.g. Beam) can leave `content` empty while the answer
+    // Reasoning models can leave `content` empty while the answer
     // sits in `reasoning_content`. Use it as a fallback before giving up — but
     // not when the budget ran out, because then it only contains partial thoughts.
     if (!text.trim() && finishReason !== 'length' && typeof reasoningValue === 'string') {

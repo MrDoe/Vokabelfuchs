@@ -22,8 +22,8 @@ vi.mock('./inkImage', () => ({ strokesToDataUrl: () => 'data:image/png;base64,X'
 
 const profile: ProviderProfile = {
   id: 'p1',
-  name: 'Beam',
-  baseURL: 'https://raspberrypi.local:8443/beam/v1',
+  name: 'OpenCode',
+  baseURL: 'https://raspberrypi.local:8443/opencode/v1',
   apiKey: 'key',
   model: 'hy4-flash-free',
   temperature: 0,

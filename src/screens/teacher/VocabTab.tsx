@@ -1,6 +1,6 @@
 import { CheckCircle, PencilSimple, Plus, Trash, Warning } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { cx } from '../../components/ui'
+import { cx } from '../../lib/cx'
 import {
   checkVocabAnswers,
   VERDICT_LABEL,
@@ -40,12 +40,32 @@ export function VocabTab() {
   const [checking, setChecking] = useState(false)
   const [results, setResults] = useState<Record<string, VocabCheckResult>>({})
   const [checkError, setCheckError] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
 
   const setNames = [...new Set(vocab.map((card) => card.setId).filter((id): id is string => !!id))]
     .sort((a, b) => a.localeCompare(b, 'de-DE'))
 
   function activeProfile() {
     return providers.find((provider) => provider.id === settings.activeProviderId) ?? providers[0]
+  }
+
+  async function perform(action: () => Promise<void>) {
+    if (actionBusy) return
+    setActionBusy(true)
+    setActionError('')
+    try {
+      await action()
+    } catch (cause) {
+      console.error('Änderung konnte nicht gespeichert werden.', cause)
+      setActionError(
+        cause instanceof Error
+          ? `Änderung konnte nicht gespeichert werden: ${cause.message}`
+          : 'Änderung konnte nicht gespeichert werden. Bitte erneut versuchen.',
+      )
+    } finally {
+      setActionBusy(false)
+    }
   }
 
   async function addCard() {
@@ -100,6 +120,12 @@ export function VocabTab() {
       setCheckError('Bitte zuerst in der KI-Anbindung einen Anbieter anlegen.')
       return
     }
+    if (profile.decisionEnabled !== true) {
+      setCheckError(
+        'Für diesen Anbieter ist die Handschriftprüfung nicht aktiviert. Aktiviere „Handschrift-Hinweise mit System One“ in der KI-Anbindung oder übe mit der Tastatur.',
+      )
+      return
+    }
     const targets = vocab.filter(
       (card) => (!checkSet || card.setId === checkSet) && (answers[card.id]?.strokes.length ?? 0) > 0,
     )
@@ -121,6 +147,11 @@ export function VocabTab() {
 
   return (
     <div className="space-y-4">
+      {actionError && (
+        <p className="flex items-start gap-2 rounded-2xl bg-danger-soft p-3 text-sm text-danger">
+          <Warning size={17} className="mt-0.5 shrink-0" /> {actionError}
+        </p>
+      )}
       <section className="clay-card space-y-3 p-5">
         <div>
           <h2 className="text-lg font-bold">Vokabel hinzufügen</h2>
@@ -162,8 +193,8 @@ export function VocabTab() {
           <button
             type="button"
             className="btn-primary !min-h-10 !px-3 text-xs"
-            onClick={() => void addCard()}
-            disabled={!newCard.german.trim() || !newCard.english.trim()}
+            onClick={() => void perform(addCard)}
+            disabled={actionBusy || !newCard.german.trim() || !newCard.english.trim()}
           >
             <Plus size={16} /> Hinzufügen
           </button>
@@ -175,8 +206,9 @@ export function VocabTab() {
         <div>
           <h2 className="text-lg font-bold">Vokabel-Sets</h2>
           <p className="mt-1 text-sm text-ink-soft">
-            Ein Set fasst Vokabeln zusammen, die gemeinsam geübt werden. Beim Üben prüft das System
-            die Handschrift automatisch, sobald alle Wörter des Sets ausgefüllt sind.
+            Ein Set fasst Vokabeln zusammen, die gemeinsam geübt werden. Beim Üben werden die
+            Lösungen angezeigt, sobald alle Wörter des Sets beantwortet sind; optional prüft ein
+            Entscheidungsmodell die Handschrift.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -186,10 +218,15 @@ export function VocabTab() {
             value={newSet}
             onChange={(event) => setNewSet(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') void createSet()
+              if (event.key === 'Enter') void perform(createSet)
             }}
           />
-          <button type="button" className="btn-primary" onClick={() => void createSet()}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void perform(createSet)}
+            disabled={actionBusy}
+          >
             Set anlegen
           </button>
         </div>
@@ -218,10 +255,13 @@ export function VocabTab() {
                     <button
                       type="button"
                       className="btn-primary !min-h-9 !px-3 text-xs"
-                      onClick={() => {
-                        void renameVocabSet(name, renameValue.trim() || name)
-                        setRenaming(null)
-                      }}
+                      onClick={() =>
+                        void perform(async () => {
+                          await renameVocabSet(name, renameValue.trim() || name)
+                          setRenaming(null)
+                        })
+                      }
+                      disabled={actionBusy}
                     >
                       Speichern
                     </button>
@@ -248,7 +288,8 @@ export function VocabTab() {
                     <button
                       type="button"
                       className="btn-ghost !min-h-9 !px-3 text-xs text-danger"
-                      onClick={() => void removeVocabSet(name)}
+                      onClick={() => void perform(() => removeVocabSet(name))}
+                      disabled={actionBusy}
                     >
                       Auflösen
                     </button>
@@ -292,7 +333,8 @@ export function VocabTab() {
                   <button
                     type="button"
                     className="btn-primary !min-h-9 !px-3 text-xs"
-                    onClick={() => void saveEdit()}
+                    onClick={() => void perform(saveEdit)}
+                    disabled={actionBusy}
                   >
                     Speichern
                   </button>
@@ -314,7 +356,11 @@ export function VocabTab() {
                 <select
                   className="field !min-h-9 !w-auto !py-1 text-xs"
                   value={card.setId ?? ''}
-                  onChange={(event) => void assignVocabSet([card.id], event.target.value || undefined)}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    void perform(() => assignVocabSet([card.id], value || undefined))
+                  }}
+                  disabled={actionBusy}
                   aria-label={`Set für ${card.german}`}
                 >
                   <option value="">ohne Set</option>
@@ -334,7 +380,8 @@ export function VocabTab() {
                 <button
                   type="button"
                   className="btn-ghost !min-h-9 !px-3 text-xs text-danger"
-                  onClick={() => void removeVocabItem(card.id)}
+                  onClick={() => void perform(() => removeVocabItem(card.id))}
+                  disabled={actionBusy}
                 >
                   <Trash size={15} />
                 </button>
@@ -349,9 +396,11 @@ export function VocabTab() {
         <div>
           <h2 className="text-lg font-bold">Handschrift prüfen (optional)</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Die geschriebene Antwort wird als Bild an das kostenlose Entscheidungsmodell
-            <span className="font-mono"> jev-1.13-free </span> geschickt. Das Ergebnis ist ein Hinweis
-            für dich – das Kind entscheidet weiter selbst, ob es gewusst hat.
+            Die geschriebene Antwort wird als Bild an das Entscheidungsmodell
+            <span className="font-mono"> jev-1.13-free </span> geschickt. Dafür muss der Anbieter
+            System One unter <span className="font-mono">/systemone</span> unterstützen und in der
+            KI-Anbindung aktiviert sein. Das Ergebnis ist ein Hinweis für dich – das Kind entscheidet
+            weiter selbst, ob es gewusst hat.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

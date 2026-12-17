@@ -30,10 +30,10 @@ interface LastTap {
 }
 
 /**
- * A small handwriting canvas for one gap. It replaces the text input entirely
- * so the gap behaves like the app's other painting areas: the Pencil/mouse
- * draws, fingers still scroll, and iPadOS Scribble is suppressed with the
- * touch-guard technique so the ink is never converted into typed text.
+ * A small handwriting canvas for one gap. Pen, mouse and finger draw inside
+ * the surface while the rest of the page remains scrollable. iPadOS Scribble
+ * is suppressed with the touch-guard technique so ink is never converted to
+ * typed text.
  */
 export function GapInk({
   strokes,
@@ -101,9 +101,11 @@ export function GapInk({
 
     function pointFrom(clientX: number, clientY: number, pressure = 0.5): StrokePoint {
       const rect = surface.getBoundingClientRect()
+      const width = rect.width || 1
+      const height = rect.height || 1
       return {
-        x: Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)),
-        y: Math.min(1, Math.max(0, (clientY - rect.top) / rect.height)),
+        x: Math.min(1, Math.max(0, (clientX - rect.left) / width)),
+        y: Math.min(1, Math.max(0, (clientY - rect.top) / height)),
         p: pressure > 0 ? pressure : 0.5,
       }
     }
@@ -150,9 +152,9 @@ export function GapInk({
       scheduleRedraw()
     }
 
-    function finish() {
+    function finish(cancelled = false) {
       if (eraserRef.current) {
-        const tapped = Date.now() - tapStartedAtRef.current < TAP_MS
+        const tapped = !cancelled && Date.now() - tapStartedAtRef.current < TAP_MS
         if (erasingRef.current) {
           erasingRef.current = false
           onChangeRef.current(strokesRef.current)
@@ -174,6 +176,10 @@ export function GapInk({
       const live = liveRef.current
       if (!live) return
       liveRef.current = null
+      if (cancelled) {
+        scheduleRedraw()
+        return
+      }
       const now = Date.now()
       const isTap =
         now - tapStartedAtRef.current < TAP_MS &&
@@ -245,7 +251,7 @@ export function GapInk({
       move(pointFrom(touch.clientX, touch.clientY))
     }
 
-    const onTouchEnd = (event: TouchEvent) => {
+    const onTouchEnd = (event: TouchEvent, cancelled = false) => {
       if (touchIdRef.current === null) return
       const ended = Array.from(event.changedTouches).some(
         (touch) => touch.identifier === touchIdRef.current,
@@ -253,23 +259,24 @@ export function GapInk({
       const stillDown = Array.from(event.touches).some(
         (touch) => touch.identifier === touchIdRef.current,
       )
-      if (!ended && stillDown) return
+      if (!cancelled && !ended && stillDown) return
       touchIdRef.current = null
-      finish()
+      finish(cancelled)
     }
 
     const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return
-      if (stylusTouchSeenRef.current) return
-      if (event.pointerType !== 'pen' && event.pointerType !== 'mouse') return
+      if (event.pointerType !== 'pen' && event.pointerType !== 'mouse' && event.pointerType !== 'touch') {
+        return
+      }
+      // Safari may expose the Pencil through both TouchEvent and PointerEvent.
+      if (event.pointerType === 'pen' && stylusTouchSeenRef.current) return
+      if (touchIdRef.current !== null || pointerIdRef.current !== null) return
       event.preventDefault()
       pointerIdRef.current = event.pointerId
-      if (event.pointerType === 'mouse') {
-        try {
-          surface.setPointerCapture?.(event.pointerId)
-        } catch {
-          // Synthetic pointers (tests) may not be active captures.
-        }
+      try {
+        surface.setPointerCapture?.(event.pointerId)
+      } catch {
+        // Synthetic pointers (tests) may not be active captures.
       }
       start(pointFrom(event.clientX, event.clientY, event.pressure))
     }
@@ -293,16 +300,31 @@ export function GapInk({
       finish()
     }
 
+    const onPointerCancel = (event: PointerEvent) => {
+      if (pointerIdRef.current !== event.pointerId) return
+      pointerIdRef.current = null
+      try {
+        if (surface.hasPointerCapture?.(event.pointerId)) {
+          surface.releasePointerCapture(event.pointerId)
+        }
+      } catch {
+        // Ignore pointers that were never captured.
+      }
+      finish(true)
+    }
+
+    const onTouchCancel = (event: TouchEvent) => onTouchEnd(event, true)
+
     // Non-passive: the stylus touch guard must be able to cancel the stream.
     const touchOptions: AddEventListenerOptions = { passive: false }
     surface.addEventListener('touchstart', onTouchStart, touchOptions)
     surface.addEventListener('touchmove', onTouchMove, touchOptions)
     surface.addEventListener('touchend', onTouchEnd, touchOptions)
-    surface.addEventListener('touchcancel', onTouchEnd, touchOptions)
+    surface.addEventListener('touchcancel', onTouchCancel, touchOptions)
     surface.addEventListener('pointerdown', onPointerDown)
     surface.addEventListener('pointermove', onPointerMove)
     surface.addEventListener('pointerup', onPointerUp)
-    surface.addEventListener('pointercancel', onPointerUp)
+    surface.addEventListener('pointercancel', onPointerCancel)
 
     return () => {
       if (rafRef.current) {
@@ -315,11 +337,11 @@ export function GapInk({
       surface.removeEventListener('touchstart', onTouchStart)
       surface.removeEventListener('touchmove', onTouchMove)
       surface.removeEventListener('touchend', onTouchEnd)
-      surface.removeEventListener('touchcancel', onTouchEnd)
+      surface.removeEventListener('touchcancel', onTouchCancel)
       surface.removeEventListener('pointerdown', onPointerDown)
       surface.removeEventListener('pointermove', onPointerMove)
       surface.removeEventListener('pointerup', onPointerUp)
-      surface.removeEventListener('pointercancel', onPointerUp)
+      surface.removeEventListener('pointercancel', onPointerCancel)
     }
   }, [disabled])
 

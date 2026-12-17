@@ -9,19 +9,27 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
-import { migrateBeamProviders } from './features/ai/beam'
+import { AppErrorBoundary } from './components/AppErrorBoundary'
+import { migrateOpenCodeProviders } from './features/ai/opencode'
 
 registerSW({ immediate: true })
 
 const container = document.getElementById('root')
 if (!container) throw new Error('Root-Element #root fehlt in index.html.')
 
-void migrateBeamProviders()
-  .catch(() => undefined)
+let startupWarning: string | undefined
+void migrateOpenCodeProviders()
+  .catch((error: unknown) => {
+    console.error('Lokale Anbieter konnten nicht aktualisiert werden.', error)
+    startupWarning =
+      'Die gespeicherten KI-Anbieter konnten nicht aktualisiert werden. Die App funktioniert weiter; prüfe die Einstellungen im Lehrerbereich.'
+  })
   .finally(() => {
     createRoot(container).render(
       <StrictMode>
-        <App />
+        <AppErrorBoundary>
+          <App startupWarning={startupWarning} />
+        </AppErrorBoundary>
       </StrictMode>,
     )
   })
