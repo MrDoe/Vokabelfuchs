@@ -69,7 +69,12 @@ PWA-Installation/Service Worker braucht es HTTPS.
 ### Optionaler OpenCode-Proxy
 
 Der Preset **OpenCode** nutzt einen allgemeinen, konfigurierbaren Proxy unter
-`<eigene Origin>/opencode/v1`. Standard-Upstream ist der allgemeine OpenCode-Console-Endpunkt
+`<eigene Origin>/opencode/v1`. Derselbe Proxy kann auch für Anbieter ohne CORS-Unterstützung
+(z. B. **NVIDIA NIM**, `https://integrate.api.nvidia.com/v1`) genutzt werden: in `.env`
+`OPENCODE_API_KEY` und `OPENCODE_BASE=https://integrate.api.nvidia.com/v1` setzen,
+`npm run dev:lan` starten und im Lehrerbereich den Preset **NVIDIA (lokaler Proxy)**
+wählen. Hinweis: der Proxy hat nur einen Upstream – OpenCode und NVIDIA können nicht
+gleichzeitig genutzt werden. Standard-Upstream ist der allgemeine OpenCode-Console-Endpunkt
 `https://opencode.ai/inference/openai/v1`, der mit Console- und Go-Schlüsseln funktioniert und
 freie Modelle wie `hy4-flash-free` sowie `/systemone` anbietet. Mit `OPENCODE_BASE` lässt sich ein
 anderer Gateway setzen (z. B. `https://opencode.ai/inference/go/openai/v1`); wähle dann ein Modell

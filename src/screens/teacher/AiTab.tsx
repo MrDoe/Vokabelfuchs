@@ -87,6 +87,18 @@ const PRESETS: Array<{ label: string; draft: Partial<Draft>; note: string; local
     note: 'Allgemeiner OpenCode-Proxy mit konfigurierbarem Upstream; Base-URL ist /opencode/v1 derselben Origin',
     localProxy: true,
   },
+  {
+    label: 'NVIDIA (lokaler Proxy)',
+    draft: {
+      name: 'NVIDIA NIM',
+      baseURL: 'http://localhost:8081/v1',
+      model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      apiKey: 'sk-vokabelfuchs-local',
+      decisionEnabled: false,
+    },
+    note: 'NVIDIA-API hat keine CORS-Header → nur über lokalen Proxy. .env: OPENCODE_API_KEY=nvapi-… und OPENCODE_BASE=https://integrate.api.nvidia.com/v1 setzen, dann dev:lan starten.',
+    localProxy: true,
+  },
 ]
 
 export function AiTab() {
